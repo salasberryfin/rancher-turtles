@@ -55,14 +55,9 @@ type FleetCreateGitRepoInput struct {
 	// TargetClusterNamespace is defining git repo to use cluster namespace as a target namespace by default.
 	TargetClusterNamespace bool
 
-	// SourceRepo is the default source URL of the Git repository to use in a CI setting.
-	SourceRepo string `env:"SOURCE_REPO"`
-
-	// Repo is the URL of the Git repository.
+	// Repo is the URL of the Git repository. Leave it empty in specs.ImportGitOps AdditionalFleetGitRepos:
+	// they always use the examples folder of this checkout (see testenv.PushExamplesToGitea).
 	Repo string
-
-	// SourceBranch is the default source branch of the Git repository to use in a CI setting.
-	SourceBranch string `env:"GITHUB_HEAD_REF"`
 
 	// Branch is the branch of the Git repository to use.
 	Branch string `envDefault:"main"`
@@ -73,9 +68,6 @@ type FleetCreateGitRepoInput struct {
 	// FleetGeneration is the generation of the Fleet instance.
 	FleetGeneration int `envDefault:"1"`
 
-	// ClientSecretName is the name of the client secret to use for authentication.
-	ClientSecretName string `envDefault:"basic-auth-secret"`
-
 	// ClusterProxy is the ClusterProxy instance for interacting with the cluster.
 	ClusterProxy framework.ClusterProxy
 }
@@ -84,8 +76,6 @@ type FleetCreateGitRepoInput struct {
 // for further information: https://fleet.rancher.io/gitrepo-add
 func FleetCreateAndWaitGitRepo(ctx context.Context, input FleetCreateGitRepoInput) {
 	Expect(Parse(&input)).To(Succeed(), "Failed to parse environment variables")
-
-	defaultToCurrentGitRepo(&input)
 
 	Expect(ctx).NotTo(BeNil(), "ctx is required for FleetCreateGitRepo")
 	Expect(input.Name).ToNot(BeEmpty(), "Invalid argument. input.Name can't be empty when calling FleetCreateGitRepo")
@@ -244,10 +234,6 @@ spec:
   {{ range .Paths }}
   - {{.}}
   {{ end }}
-
-  {{- if .ClientSecretName }}
-  clientSecretName: {{ .ClientSecretName }}
-  {{ end -}}
 
   {{- if .TargetNamespace }}
   targetNamespace: {{ .TargetNamespace }}

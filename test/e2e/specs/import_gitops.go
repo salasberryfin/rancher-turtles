@@ -198,7 +198,19 @@ func CreateUsingGitOpsSpec(ctx context.Context, inputGetter func() CreateUsingGi
 			Expect(turtlesframework.CreateNamespace(ctx, input.BootstrapClusterProxy, input.TopologyNamespace)).To(Succeed())
 		}
 
+		var examples testenv.PushExamplesToGiteaResult
+		if len(input.AdditionalFleetGitRepos) > 0 {
+			examples = testenv.PushExamplesToGitea(ctx, testenv.PushExamplesToGiteaInput{
+				BootstrapClusterProxy: input.BootstrapClusterProxy,
+			})
+		}
+
 		for _, additionalRepo := range input.AdditionalFleetGitRepos {
+			Expect(additionalRepo.Repo).To(BeEmpty(), "AdditionalFleetGitRepos always use the examples folder of this checkout")
+
+			additionalRepo.Repo = examples.Repo
+			additionalRepo.Branch = examples.Branch
+
 			if additionalRepo.TargetClusterNamespace {
 				additionalRepo.TargetNamespace = namespace.Name
 			}

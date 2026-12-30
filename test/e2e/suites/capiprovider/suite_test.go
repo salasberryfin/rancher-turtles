@@ -67,48 +67,54 @@ var _ = SynchronizedBeforeSuite(
 			Scheme:    e2e.InitScheme(),
 		})
 
-		testenv.RancherDeployIngress(ctx, testenv.RancherDeployIngressInput{
-			BootstrapClusterProxy:     setupClusterResult.BootstrapClusterProxy,
-			CustomIngress:             e2e.TraefikIngress,
-			CustomIngressLoadBalancer: e2e.TraefikIngressLoadBalancer,
-			DefaultIngressClassPatch:  e2e.IngressClassPatch,
-		})
-
-		By("Deploying Gitea for chart repository")
-		giteaResult := testenv.DeployGitea(ctx, testenv.DeployGiteaInput{
+		reuse := testenv.ReuseExistingSetup(ctx, testenv.ReuseExistingSetupInput{
 			BootstrapClusterProxy: setupClusterResult.BootstrapClusterProxy,
-			ValuesFile:            e2e.GiteaValues,
-			CustomIngressConfig:   e2e.GiteaIngress,
 		})
 
-		By("Pushing Rancher charts to Gitea for Turtles installation")
-		chartsResult := testenv.PushRancherChartsToGitea(ctx, testenv.PushRancherChartsToGiteaInput{
-			BootstrapClusterProxy: setupClusterResult.BootstrapClusterProxy,
-			GiteaServerAddress:    giteaResult.GitAddress,
-			GiteaRepoName:         "charts",
-			// ChartVersion will be auto-populated from RANCHER_CHART_DEV_VERSION env var or Makefile default
-		})
+		if !reuse.Reused {
+			testenv.RancherDeployIngress(ctx, testenv.RancherDeployIngressInput{
+				BootstrapClusterProxy:     setupClusterResult.BootstrapClusterProxy,
+				CustomIngress:             e2e.TraefikIngress,
+				CustomIngressLoadBalancer: e2e.TraefikIngressLoadBalancer,
+				DefaultIngressClassPatch:  e2e.IngressClassPatch,
+			})
 
-		By("Installing Rancher to 2.14.x with Gitea chart repository (enables system chart controller)")
-		testenv.UpgradeInstallRancherWithGitea(ctx, testenv.UpgradeInstallRancherWithGiteaInput{
-			BootstrapClusterProxy: setupClusterResult.BootstrapClusterProxy,
-			ChartRepoURL:          chartsResult.ChartRepoHTTPURL,
-			ChartRepoBranch:       chartsResult.Branch,
-			ChartVersion:          chartsResult.ChartVersion,
-			TurtlesImageRepo:      "ghcr.io/rancher/turtles-e2e",
-			TurtlesImageTag:       "v0.0.1",
-			RancherWaitInterval:   e2eConfig.GetIntervals(setupClusterResult.BootstrapClusterProxy.GetName(), "wait-rancher"),
-			RancherPatches:        [][]byte{e2e.RancherSettingPatch},
-		})
+			By("Deploying Gitea for chart repository")
+			giteaResult := testenv.DeployGitea(ctx, testenv.DeployGiteaInput{
+				BootstrapClusterProxy: setupClusterResult.BootstrapClusterProxy,
+				ValuesFile:            e2e.GiteaValues,
+				CustomIngressConfig:   e2e.GiteaIngress,
+			})
 
-		By("Waiting for Turtles controller to be installed by system chart controller")
-		capiframework.WaitForDeploymentsAvailable(ctx, capiframework.WaitForDeploymentsAvailableInput{
-			Getter: setupClusterResult.BootstrapClusterProxy.GetClient(),
-			Deployment: &appsv1.Deployment{
-				Name:      "rancher-turtles-controller-manager",
-				Namespace: e2e.RancherTurtlesNamespace,
-			},
-		}, e2eConfig.GetIntervals(setupClusterResult.BootstrapClusterProxy.GetName(), "wait-controllers")...)
+			By("Pushing Rancher charts to Gitea for Turtles installation")
+			chartsResult := testenv.PushRancherChartsToGitea(ctx, testenv.PushRancherChartsToGiteaInput{
+				BootstrapClusterProxy: setupClusterResult.BootstrapClusterProxy,
+				GiteaServerAddress:    giteaResult.GitAddress,
+				GiteaRepoName:         "charts",
+				// ChartVersion will be auto-populated from RANCHER_CHART_DEV_VERSION env var or Makefile default
+			})
+
+			By("Installing Rancher to 2.14.x with Gitea chart repository (enables system chart controller)")
+			testenv.UpgradeInstallRancherWithGitea(ctx, testenv.UpgradeInstallRancherWithGiteaInput{
+				BootstrapClusterProxy: setupClusterResult.BootstrapClusterProxy,
+				ChartRepoURL:          chartsResult.ChartRepoHTTPURL,
+				ChartRepoBranch:       chartsResult.Branch,
+				ChartVersion:          chartsResult.ChartVersion,
+				TurtlesImageRepo:      "ghcr.io/rancher/turtles-e2e",
+				TurtlesImageTag:       "v0.0.1",
+				RancherWaitInterval:   e2eConfig.GetIntervals(setupClusterResult.BootstrapClusterProxy.GetName(), "wait-rancher"),
+				RancherPatches:        [][]byte{e2e.RancherSettingPatch},
+			})
+
+			By("Waiting for Turtles controller to be installed by system chart controller")
+			capiframework.WaitForDeploymentsAvailable(ctx, capiframework.WaitForDeploymentsAvailableInput{
+				Getter: setupClusterResult.BootstrapClusterProxy.GetClient(),
+				Deployment: &appsv1.Deployment{
+					Name:      "rancher-turtles-controller-manager",
+					Namespace: e2e.RancherTurtlesNamespace,
+				},
+			}, e2eConfig.GetIntervals(setupClusterResult.BootstrapClusterProxy.GetName(), "wait-controllers")...)
+		}
 
 		data, err := json.Marshal(e2e.Setup{
 			ClusterName:    setupClusterResult.ClusterName,

@@ -63,13 +63,72 @@ This will consequently:
 ### Running the short e2e tests
 
 Tests tagged with the `short` label are verified for any submitted Pull Requests as a minimum requirement.
-These tests can be ran locally:
+They only use the Docker infrastructure provider, so they run locally on kind:
 
 ```bash
-MANAGEMENT_CLUSTER_ENVIRONMENT=isolated-kind TAG=v0.0.1 GINKGO_LABEL_FILTER=short SOURCE_REPO=https://github.com/your-organization/turtles GITHUB_HEAD_REF=your_feature_branch make test-e2e
+MANAGEMENT_CLUSTER_ENVIRONMENT=isolated-kind TAG=v0.0.1 GINKGO_LABEL_FILTER=short make test-e2e
 ```
 
-Note that `SOURCE_REPO` needs to point to your forked repository, and `GITHUB_HEAD_REF` to your feature branch where commits have been pushed already.  
+The GitOps specs read the ClusterClasses from the `examples/` folder of your checkout, including uncommitted changes:
+it is pushed to the Gitea server in the management cluster, and the Fleet GitRepos use it from there.
+
+### Quick local runs
+
+`make test-e2e-quick` runs the short specs locally with good defaults: kind (`isolated-kind`), image tag `v0.0.1`, the
+Docker providers only, and the `gitops-provisioning` suite with Docker Kubeadm. Change them with make arguments:
+
+```bash
+make test-e2e-quick                                            # Docker Kubeadm provisioning and import
+make test-e2e-quick GINKGO_LABEL_FILTER=short                  # also Docker RKE2 and K3s
+make test-e2e-quick GINKGO_TESTS=test/e2e/suites/capiprovider  # another suite
+```
+
+To iterate on one suite, use `test-e2e-dev`. The first run creates a kind cluster and keeps it, even when the tests
+fail. Later runs reuse it and skip creating the cluster and installing the ingress, Gitea, the charts and Rancher
+(about 9 minutes). The specs and what they verify are the same.
+
+```bash
+make test-e2e-dev                                            # gitops-provisioning
+make test-e2e-dev GINKGO_TESTS=test/e2e/suites/capiprovider  # another suite
+```
+
+How it works (`scripts/e2e-dev.sh`):
+
+- The full output goes to `_artifacts/e2e-dev-<suite>.log`. Only the result is printed, plus, on failure, where it
+  failed and the first failure messages. This keeps the output small for AI agents.
+- It first checks that the e2e code compiles, so a mistake fails in seconds instead of after the setup.
+- No kind cluster named `rancher-turtles-e2e-<suite>-*`: it runs `test-e2e-quick SKIP_RESOURCE_CLEANUP=true` and keeps
+  the cluster.
+- Kept cluster found: it rebuilds the Turtles image. Only if the image changed, it loads it into kind and restarts the
+  controller (the image does not include `test/`, so test-only changes skip this). Then it runs the suite with
+  `USE_EXISTING_CLUSTER=true` and `SKIP_RESOURCE_CLEANUP=true`. When Rancher and the Turtles controller are already
+  installed, the suite skips its setup (see `testenv.ReuseExistingSetup`). It also deletes the Fleet GitRepos left by
+  previous runs, which would otherwise keep owning the ClusterClasses deployed again.
+- The chart upgrade suites test the install itself, so they always run on a new cluster that is deleted at the end.
+- The workload clusters created by the specs are still deleted at the end of each spec, as in a normal run.
+
+Limitations:
+
+- Reuse works for `gitops-provisioning` and `capiprovider`.
+- Only one e2e kind cluster can exist at a time: each one binds host ports 80, 443 and 30002. To switch suites,
+  delete the kept cluster with `kind delete cluster --name <name>`.
+- Reuse does not install the charts or Rancher again. After changing them, or if the first run failed during setup,
+  delete the kept cluster and run again.
+
+#### Choosing the suite
+
+Run e2e only when the change needs a real Rancher, Fleet or CAPI; unit tests cover the rest. Pick the suite from what
+changed, most relevant first. For more than one, run them one after the other (delete the kept cluster in between).
+
+| Changed | Suite (`GINKGO_TESTS=`) |
+|---|---|
+| Import controller, `api/rancher`, `api/fleet`, Fleet/CAAPF code, `util/`, Docker Kubeadm examples, `test/e2e/specs/import_gitops.go` | `test/e2e/suites/gitops-provisioning` (default) |
+| Docker RKE2 or K3s examples, RKE2/K3s-specific code | same, plus `GINKGO_LABEL_FILTER=short` |
+| `CAPIProvider`/`ClusterctlConfig` types, `internal/sync`, `internal/provider`, `internal/controllers/clusterctl`, operator reconciler, `feature/`, embedded core CAPI manifests | `test/e2e/suites/capiprovider` |
+| `charts/rancher-turtles`, `config/` (CRDs, RBAC), `main.go` flags, upgrade/migration code | `test/e2e/suites/chart-upgrade` |
+| `charts/rancher-turtles-providers` | `test/e2e/suites/gitops-provisioning` |
+| Community to Prime upgrade code | `test/e2e/suites/chart-upgrade-community` |
+| Shared `test/testenv` or `test/framework` code | every suite that calls the changed function |
 
 ## Providers chart usage in E2E
 

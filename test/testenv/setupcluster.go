@@ -44,6 +44,11 @@ type SetupTestClusterInput struct {
 	// UseExistingCluster specifies whether to use an existing cluster or create a new one.
 	UseExistingCluster bool `env:"USE_EXISTING_CLUSTER"`
 
+	// ExistingClusterName is the name of the existing cluster, used with UseExistingCluster.
+	// Specs use the bootstrap cluster name to find its resources (for example the control plane container),
+	// so it must match the existing cluster instead of being a new random name.
+	ExistingClusterName string `env:"EXISTING_CLUSTER_NAME"`
+
 	// RepositoryFolder is the folder for the clusterctl repository
 	RepositoryFolder string `env:"CLUSTERCTL_REPOSITORY_FOLDER,expand" envDefault:"${ARTIFACTS_FOLDER}/repository"`
 
@@ -99,7 +104,14 @@ func SetupTestCluster(ctx context.Context, input SetupTestClusterInput) *SetupTe
 		RepositoryFolder: input.RepositoryFolder,
 	})
 
-	clusterName := createClusterName(input.E2EConfig.ManagementClusterName)
+	var clusterName string
+	if input.UseExistingCluster && input.ExistingClusterName != "" {
+		clusterName = input.ExistingClusterName
+		Expect(os.Setenv(e2e.BootstrapClusterNameVar, clusterName)).To(Succeed(), "Failed to set bootstrap cluster name env value")
+	} else {
+		clusterName = createClusterName(input.E2EConfig.ManagementClusterName)
+	}
+
 	result := &SetupTestClusterResult{}
 
 	switch input.EnvironmentType {

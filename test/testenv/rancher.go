@@ -288,7 +288,7 @@ type RancherDeployIngressInput struct {
 	CustomIngressDeployment string `envDefault:"traefik"`
 
 	// IngressWaitInterval is the wait interval for the ingress deployment.
-	IngressWaitInterval []interface{} `envDefault:"15m,30s"`
+	IngressWaitInterval []interface{} `envDefault:"15m,10s"`
 
 	// DefaultIngressClassPatch is the default ingress class patch.
 	DefaultIngressClassPatch []byte
