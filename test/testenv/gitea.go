@@ -19,8 +19,10 @@ package testenv
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
+	"strconv"
 
 	"github.com/drone/envsubst/v2"
 	. "github.com/onsi/ginkgo/v2"
@@ -33,6 +35,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	opframework "sigs.k8s.io/cluster-api-operator/test/framework"
 	"sigs.k8s.io/cluster-api/test/framework"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // DeployGiteaInput represents the input parameters for deploying Gitea.
@@ -201,27 +204,7 @@ func DeployGitea(ctx context.Context, input DeployGiteaInput) *DeployGiteaResult
 	}, input.ServiceWaitInterval...)
 	Expect(port.NodePort).ToNot(Equal(0), "Node port for Gitea service is not set")
 
-	switch input.Values["service.http.type"] {
-	case string(corev1.ServiceTypeNodePort):
-		By("Get Git server node port")
-		addr := turtlesframework.GetNodeAddress(ctx, turtlesframework.GetNodeAddressInput{
-			Lister:       input.BootstrapClusterProxy.GetClient(),
-			NodeIndex:    0,
-			AddressIndex: 0,
-		})
-
-		result.GitAddress = fmt.Sprintf("http://%s:%d", addr, port.NodePort)
-	case string(corev1.ServiceTypeLoadBalancer):
-		By("Getting git server ingress address")
-		svcRes := &WaitForServiceIngressHostnameResult{}
-		WaitForServiceIngressHostname(ctx, WaitForServiceIngressHostnameInput{
-			BootstrapClusterProxy: input.BootstrapClusterProxy,
-			ServiceName:           "gitea-http",
-			ServiceNamespace:      "gitea",
-			IngressWaitInterval:   input.ServiceWaitInterval,
-		}, svcRes)
-		result.GitAddress = fmt.Sprintf("http://%s:%d", svcRes.Hostname, port.Port)
-	case string(corev1.ServiceTypeClusterIP):
+	if input.Values["service.http.type"] == string(corev1.ServiceTypeClusterIP) {
 		By("Creating custom ingress for gitea")
 		var ingress string
 		var err error
@@ -238,22 +221,13 @@ func DeployGitea(ctx context.Context, input DeployGiteaInput) *DeployGiteaResult
 
 		Expect(err).ToNot(HaveOccurred())
 		Expect(turtlesframework.Apply(ctx, input.BootstrapClusterProxy, []byte(ingress))).To(Succeed())
-
-		By("Getting git server ingress address")
-		host := turtlesframework.GetIngressHost(ctx, turtlesframework.GetIngressHostInput{
-			GetLister:        input.BootstrapClusterProxy.GetClient(),
-			IngressRuleIndex: 0,
-			IngressName:      "gitea-http",
-			IngressNamespace: "gitea",
-		})
-
-		if input.EnvironmentType == e2e.ManagementClusterEnvironmentInternalKind {
-			// Fleet fails TLS verification when using a self-signed certificate, hence we use http
-			result.GitAddress = fmt.Sprintf("http://%s", host)
-		} else {
-			result.GitAddress = fmt.Sprintf("https://%s", host)
-		}
 	}
+
+	result.GitAddress = GiteaAddress(ctx, GiteaAddressInput{
+		BootstrapClusterProxy: input.BootstrapClusterProxy,
+		EnvironmentType:       input.EnvironmentType,
+		ServiceWaitInterval:   input.ServiceWaitInterval,
+	})
 
 	if input.Username == "" {
 		By("No gitea username, skipping creation of auth secret")
@@ -295,5 +269,74 @@ func PreGiteaInstallHook(giteaInput *DeployGiteaInput) {
 		giteaInput.ServiceType = corev1.ServiceTypeNodePort
 	case e2e.ManagementClusterEnvironmentKind, e2e.ManagementClusterEnvironmentInternalKind:
 		giteaInput.ServiceType = corev1.ServiceTypeClusterIP
+	}
+}
+
+// GiteaAddressInput represents the input parameters for GiteaAddress.
+type GiteaAddressInput struct {
+	// EnvironmentType is the environment type
+	EnvironmentType e2e.ManagementClusterEnvironmentType `env:"MANAGEMENT_CLUSTER_ENVIRONMENT"`
+
+	// BootstrapClusterProxy is the cluster proxy for the bootstrap cluster.
+	BootstrapClusterProxy framework.ClusterProxy
+
+	// ServiceWaitInterval is the interval to wait for the service.
+	ServiceWaitInterval []any `envDefault:"5m,10s"`
+}
+
+// GiteaAddress returns the address of the Gitea server deployed by DeployGitea, reachable from the test runner and
+// from the management cluster. It depends on how Gitea is exposed: node port, load balancer or ingress.
+func GiteaAddress(ctx context.Context, input GiteaAddressInput) string {
+	Expect(turtlesframework.Parse(&input)).To(Succeed(), "Failed to parse environment variables")
+
+	Expect(ctx).NotTo(BeNil(), "ctx is required for GiteaAddress")
+	Expect(input.BootstrapClusterProxy).ToNot(BeNil(), "BootstrapClusterProxy is required for GiteaAddress")
+
+	port := turtlesframework.GetServicePortByName(ctx, turtlesframework.GetServicePortByNameInput{
+		GetLister:        input.BootstrapClusterProxy.GetClient(),
+		ServiceName:      "gitea-http",
+		ServiceNamespace: "gitea",
+		PortName:         "http",
+	}, input.ServiceWaitInterval...)
+
+	service := &corev1.Service{}
+	Expect(input.BootstrapClusterProxy.GetClient().Get(ctx, client.ObjectKey{Namespace: "gitea", Name: "gitea-http"}, service)).To(Succeed())
+
+	switch service.Spec.Type {
+	case corev1.ServiceTypeNodePort:
+		By("Get Git server node port")
+		addr := turtlesframework.GetNodeAddress(ctx, turtlesframework.GetNodeAddressInput{
+			Lister:       input.BootstrapClusterProxy.GetClient(),
+			NodeIndex:    0,
+			AddressIndex: 0,
+		})
+
+		return "http://" + net.JoinHostPort(addr, strconv.Itoa(int(port.NodePort)))
+	case corev1.ServiceTypeLoadBalancer:
+		By("Getting git server ingress address")
+		svcRes := &WaitForServiceIngressHostnameResult{}
+		WaitForServiceIngressHostname(ctx, WaitForServiceIngressHostnameInput{
+			BootstrapClusterProxy: input.BootstrapClusterProxy,
+			ServiceName:           "gitea-http",
+			ServiceNamespace:      "gitea",
+			IngressWaitInterval:   input.ServiceWaitInterval,
+		}, svcRes)
+
+		return "http://" + net.JoinHostPort(svcRes.Hostname, strconv.Itoa(int(port.Port)))
+	default:
+		By("Getting git server ingress address")
+		host := turtlesframework.GetIngressHost(ctx, turtlesframework.GetIngressHostInput{
+			GetLister:        input.BootstrapClusterProxy.GetClient(),
+			IngressRuleIndex: 0,
+			IngressName:      "gitea-http",
+			IngressNamespace: "gitea",
+		})
+
+		if input.EnvironmentType == e2e.ManagementClusterEnvironmentInternalKind {
+			// Fleet fails TLS verification when using a self-signed certificate, hence we use http
+			return "http://" + host
+		}
+
+		return "https://" + host
 	}
 }

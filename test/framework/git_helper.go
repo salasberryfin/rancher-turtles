@@ -17,10 +17,8 @@ limitations under the License.
 package framework
 
 import (
-	"cmp"
 	"context"
 	"fmt"
-	"os"
 	"strings"
 
 	. "github.com/onsi/gomega"
@@ -136,55 +134,4 @@ func GitPush(ctx context.Context, input GitPushInput) {
 
 	err = repo.Push(pushOptions)
 	Expect(err).ShouldNot(HaveOccurred(), "Failed pushing to remote %s", input.RemoteName)
-}
-
-// defaultToCurrentGitRepo retrieves the repository URL and the current branch
-func defaultToCurrentGitRepo(input *FleetCreateGitRepoInput) {
-	if input.Repo != "" {
-		return
-	}
-
-	if input.SourceRepo != "" && input.SourceBranch != "" {
-		input.Repo = input.SourceRepo
-		input.Branch = input.SourceBranch
-
-		// Unset secret name to use public repository
-		input.ClientSecretName = ""
-
-		return
-	}
-
-	// Open the current repository
-	repo, err := git.PlainOpen(cmp.Or(os.Getenv("ROOT_DIR"), "."))
-	Expect(err).ShouldNot(HaveOccurred(), fmt.Errorf("failed to open git repo: %w", err).Error())
-
-	// Get remote repository URL
-	remotes, err := repo.Remotes()
-	Expect(err).ShouldNot(HaveOccurred(), fmt.Errorf("failed to get remotes: %w", err).Error())
-
-	// Find origin remote
-	for _, remote := range remotes {
-		if remote.Config().Name == "origin" {
-			sshURL := remote.Config().URLs[0]
-
-			httpURL := sshURL
-			if strings.HasPrefix(sshURL, "git@") {
-				parts := strings.SplitN(strings.TrimPrefix(sshURL, "git@"), ":", 2)
-				if len(parts) == 2 {
-					httpURL = fmt.Sprintf("https://%s/%s", parts[0], parts[1])
-				}
-			}
-			input.Repo = httpURL
-
-			// Get the current branch
-			head, err := repo.Head()
-			Expect(err).ShouldNot(HaveOccurred(), fmt.Errorf("failed to get HEAD: %w", err).Error())
-
-			input.Branch = head.Name().Short()
-
-			// Unset secret name to use public repository
-			input.ClientSecretName = ""
-			return
-		}
-	}
 }

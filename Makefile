@@ -316,12 +316,13 @@ lint-fix: $(GOLANGCI_LINT) ## Lint the codebase and run auto-fixers if supported
 
 ##@ test:
 
+TEST_PKGS ?= ./...
 KUBEBUILDER_ASSETS ?= $(shell $(SETUP_ENVTEST) use --use-env -p path $(KUBEBUILDER_ENVTEST_KUBERNETES_VERSION))
 
 .PHONY: test
-test: $(SETUP_ENVTEST) manifests ## Run all generators and tests.
+test: $(SETUP_ENVTEST) manifests ## Run all generators and tests. Limit the packages with TEST_PKGS=./internal/sync/...
 	go clean -testcache
-	KUBEBUILDER_ASSETS="$(KUBEBUILDER_ASSETS)" go test -tags $(TARGET_BUILD) ./... $(TEST_ARGS)
+	KUBEBUILDER_ASSETS="$(KUBEBUILDER_ASSETS)" go test -tags $(TARGET_BUILD) $(TEST_PKGS) $(TEST_ARGS)
 
 ##@ Build
 
@@ -680,6 +681,29 @@ test-e2e-remote: $(GINKGO) $(HELM) $(CLUSTERCTL) kubectl build-local-rancher-cha
 	# You need to first build and push the e2e image by calling `make e2e-image-build-and-push`
 	$(E2E_RUN_COMMAND)
 
+# Local e2e on kind with the Docker provider: quick verification for humans and agents. See test/e2e/README.md.
+# Defaults: the provisioning suite and the short specs, without RKE2 and K3s (use GINKGO_LABEL_FILTER=short for all).
+# Exported, so the sub-makes building the e2e image use them too. The suites expect the image tag v0.0.1.
+test-e2e-quick test-e2e-dev e2e-run-existing-cluster: export MANAGEMENT_CLUSTER_ENVIRONMENT = isolated-kind
+test-e2e-quick test-e2e-dev e2e-run-existing-cluster: export TAG = v0.0.1
+test-e2e-quick test-e2e-dev e2e-run-existing-cluster: export TURTLES_PROVIDERS = docker,kubeadm,rke2,k3s
+test-e2e-quick test-e2e-dev e2e-run-existing-cluster: export GINKGO_LABEL_FILTER = short && !rke2 && !k3s
+test-e2e-quick test-e2e-dev e2e-run-existing-cluster: export GINKGO_TESTS = test/e2e/suites/gitops-provisioning
+
+.PHONY: test-e2e-quick
+test-e2e-quick: test-e2e-local ## Run local e2e on a new kind cluster. Keep the cluster with SKIP_RESOURCE_CLEANUP=true
+
+.PHONY: test-e2e-dev
+test-e2e-dev: ## Run one local e2e suite on a kind cluster kept between runs (created on the first run)
+	@./scripts/e2e-dev.sh "$(GINKGO_TESTS)" $(REGISTRY)/$(ORG)/turtles-e2e:$(TAG)
+
+# Used by scripts/e2e-dev.sh, which sets EXISTING_CLUSTER_NAME and KUBECONFIG for the kept cluster.
+.PHONY: e2e-run-existing-cluster
+e2e-run-existing-cluster: export USE_EXISTING_CLUSTER = true
+e2e-run-existing-cluster: export SKIP_RESOURCE_CLEANUP = true
+e2e-run-existing-cluster: $(GINKGO) $(HELM)
+	$(E2E_RUN_COMMAND)
+
 .PHONY: e2e-image
 e2e-image: ## Build the image for e2e tests
 	# First build the regular Turtles image
@@ -705,7 +729,7 @@ e2e-image-push: ## Push the image for e2e tests
 
 .PHONY: compile-e2e
 e2e-compile: ## Test e2e compilation
-	go test -c -o /dev/null -tags=e2e ./test/e2e/suites/***
+	cd $(TEST_DIR) && go test -c -o /dev/null -tags=e2e ./e2e/suites/...
 
 ## --------------------------------------
 ## Documentation
